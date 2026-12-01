@@ -5,6 +5,9 @@ import { DatabaseSync } from "node:sqlite";
 
 import { createAuth, readJson, RequestError } from "./auth.mjs";
 
+import { createAdminApi } from "./admin.mjs";
+import { createOrganizerApi } from "./organizer.mjs";
+import { createCheckIn } from "./check-in.mjs";
 import { createEventApproval } from "./event-approval.mjs";
 import { createStudentApi } from "./student.mjs";
 
@@ -51,11 +54,39 @@ const auth = createAuth(db);
 const student = createStudentApi(db, routes);
 const customer = request => auth.authenticate(request, ["Customer"]).user;
 const approval = createEventApproval(db);
+const checkIn = createCheckIn(db);
+const organizerApi = createOrganizerApi(db);
+const adminApi = createAdminApi(db);
 const organizer = request => auth.authenticate(request, ["Organizer"]).user;
 function admin(request) {
   auth.authenticate(request, ["Admin"]);
 }
+function adminOnly(handler) {
+  return request => {
+    admin(request);
+    return handler(request);
+  };
+}
+
 const authRoutes = new Map([
+  ["/api/admin/users", { GET: [200, adminOnly(() => adminApi.users())] }],
+  ["/api/admin/bookings", { GET: [200, adminOnly(() => adminApi.bookings())] }],
+  ["/api/admin/venues", {
+    GET: [200, adminOnly(() => adminApi.venues())],
+    POST: [201, adminOnly(async req => adminApi.saveVenue(null, await readJson(req)))]
+  }],
+  ["/api/admin/categories", {
+    GET: [200, adminOnly(() => adminApi.categories())],
+    POST: [201, adminOnly(async req => adminApi.saveCategory(null, await readJson(req)))]
+  }],
+  ["/api/organizer/reports", { GET: [200, req => organizerApi.report(organizer(req))] }],
+  ["/api/admin/reports", { GET: [200, req => {
+    admin(req);
+    return organizerApi.report();
+  }] }],
+  ["/api/organizer/check-in", {
+    POST: [200, async request => checkIn(organizer(request), await readJson(request))]
+  }],
   ["/api/organizer/events", {
     GET: [200, request => approval.mine(organizer(request).UserID)],
     POST: [201, async request => approval.submit(organizer(request), await readJson(request))]
@@ -65,6 +96,10 @@ const authRoutes = new Map([
       admin(request);
       return approval.pending();
     }]
+  }],
+  ["/api/student/cart", {
+    GET: [200, req => student.cart(customer(req))],
+    PUT: [200, async req => student.saveCart(customer(req), await readJson(req))]
   }],
   ["/api/student", { GET: [200, request => student.snapshot(customer(request))] }],
   ["/api/bookings", { POST: [201, async request => student.book(customer(request), await readJson(request))] }],
@@ -95,6 +130,45 @@ function serveStudentPage(path, response) {
   return true;
 }
 
+function organizerEventHandlers(path) {
+  const match = path.match(/^\/api\/organizer\/events\/(\d+)(?:\/(cancel|ticket-types)(?:\/(\d+))?)?$/);
+  if (!match) return;
+  const [, eventId, action, typeId] = match;
+  const id = Number(eventId);
+  if (action === "cancel" && !typeId) {
+    return { POST: [200, req => organizerApi.cancel(organizer(req), id)] };
+  }
+  if (action === "ticket-types") {
+    if (!typeId) return { POST: [201, async req => organizerApi.saveType(organizer(req), id, null, await readJson(req))] };
+    return {
+      PUT: [200, async req => organizerApi.saveType(organizer(req), id, Number(typeId), await readJson(req))],
+      DELETE: [200, req => organizerApi.removeType(organizer(req), id, Number(typeId))]
+    };
+  }
+  if (!action) return {
+    GET: [200, req => organizerApi.details(organizer(req), id)],
+    PUT: [200, async req => organizerApi.edit(organizer(req), id, await readJson(req))],
+    DELETE: [200, req => organizerApi.remove(organizer(req), id)]
+  };
+}
+
+function adminRecordHandlers(path) {
+  const cancel = path.match(/^\/api\/admin\/bookings\/(\d+)\/cancel$/);
+  if (cancel) return { POST: [200, adminOnly(() => student.cancel(null, Number(cancel[1])))] };
+  const record = path.match(/^\/api\/admin\/(users|venues|categories)\/(\d+)$/);
+  if (!record) return;
+  const id = Number(record[2]);
+  if (record[1] === "users") return { DELETE: [200, adminOnly(() => adminApi.removeUser(id))] };
+  if (record[1] === "venues") return {
+    PUT: [200, adminOnly(async req => adminApi.saveVenue(id, await readJson(req)))],
+    DELETE: [200, adminOnly(() => adminApi.removeVenue(id))]
+  };
+  return {
+    PUT: [200, adminOnly(async req => adminApi.saveCategory(id, await readJson(req)))],
+    DELETE: [200, adminOnly(() => adminApi.removeCategory(id))]
+  };
+}
+
 const server = createServer(async (request, response) => {
   const path = request.url.split("?", 1)[0];
   if (request.method === "GET" && serveStudentPage(path, response)) return;
@@ -107,7 +181,7 @@ const server = createServer(async (request, response) => {
         admin(req);
         return approval.approve(Number(approvalPath[1]));
       }] }
-      : authRoutes.get(path);
+      : authRoutes.get(path) ?? organizerEventHandlers(path) ?? adminRecordHandlers(path);
   if (handlers) {
     response.setHeader("Cache-Control", "no-store");
     if (!Object.hasOwn(handlers, request.method)) {

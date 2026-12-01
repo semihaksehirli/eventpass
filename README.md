@@ -105,3 +105,66 @@ For submission, send JSON such as:
 
 The public catalog and student pages display the event and its ticket types
 once approved. Organizer and admin dashboard screens still use mock data.
+
+## Organizer ticket check-in
+
+Send `POST /api/organizer/check-in` with an organizer bearer token and JSON
+`{"TicketCode":"<code from the student's booking>" }`. A valid scan returns
+`CheckedIn: true`. A repeat scan returns `AlreadyCheckedIn: true` and leaves
+attendance unchanged. The ticket must belong to an active event owned by the
+organizer and a confirmed booking. This endpoint is available through the API.
+
+## Course sample data and SQL queries
+
+After initializing the database by starting the server once, run
+`node backend/seed-demo.mjs` against a local demo database. The command can be
+rerun and reports counts for the eight ERD tables. The fictional fixture
+accounts are records for joins and reports. Register a student account through
+the app to sign in. Session rows are generated when users sign in.
+
+`backend/course-queries.sql` contains two reporting queries and a transaction
+demonstrating INSERT, UPDATE, and DELETE with a rollback.
+
+## Organizer management and reporting API
+
+Use the organizer's bearer token. Event and ticket edits return the event to
+the approval queue. Once any ticket has been issued, management mutations are
+blocked to preserve booking history. Cancelling an unsold event hides it from
+the catalog. Deleting an unsold event or ticket type also removes its cart rows.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET, PUT, DELETE | `/api/organizer/events/{id}` | Read details, edit event fields, or delete an event |
+| POST | `/api/organizer/events/{id}/cancel` | Cancel an unsold event |
+| POST | `/api/organizer/events/{id}/ticket-types` | Add a ticket type |
+| PUT, DELETE | `/api/organizer/events/{id}/ticket-types/{typeId}` | Update or delete a ticket type |
+| GET | `/api/organizer/reports` | Tickets sold, attendance and booked value for your events |
+| GET | `/api/admin/reports` | The same event-level report across all organizers, with an admin token |
+
+Send the event fields from the submission example for event edits, excluding
+`TicketTypes`. Ticket-type writes take `Name`, `PriceCents` and
+`QuantityTotal`. Reports count confirmed reservations only. `RevenueCents`
+is calculated from ticket prices. The API currently processes free checkout.
+
+## Persisted student cart API
+
+With the student bearer token, `GET /api/student/cart` returns the saved
+lines. `PUT /api/student/cart` replaces them with
+`{"Items":[{"TicketTypeID":4,"Quantity":1}]}`. Use an empty array to clear
+the cart. Save validates availability but does not reserve seats. With
+`POST /api/bookings`, send an empty JSON object to book from the saved cart
+and clear it in the booking transaction. Existing clients may still send
+explicit `Items`; the student browser currently uses that flow.
+
+## Administrator management API
+
+Use an admin bearer token. `GET /api/admin/users` lists users without
+password hashes. `DELETE /api/admin/users/{id}` removes non-admin users
+without related records. `GET /api/admin/bookings` lists bookings with ticket
+and attendance counts. `POST /api/admin/bookings/{id}/cancel` uses the same
+check-in and event-start restrictions as student cancellation.
+
+`/api/admin/venues` and `/api/admin/categories` support GET and POST. Add
+`/{id}` for PUT and DELETE. Categories take `Name`. Venues take `Name`,
+`Address`, `City`, `State`, and `Capacity`. Referenced records are protected
+from deletion, and a venue's capacity cannot drop below allocated seats.
