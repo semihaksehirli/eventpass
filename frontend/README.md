@@ -51,10 +51,13 @@ Pages opened under `/student/` use the real API; opening the files directly keep
 | Screen | Connected to the API |
 | --- | --- |
 | Sign up / log in (student, organizer, admin) | ✅ |
-| Browse, event details, free checkout, My Bookings, cancel | ✅ |
-| Organizer: My Events, Create event (goes to admin as Pending) | ✅ |
-| Admin: pending events + Approve | ✅ |
-| Paid checkout, event photos, edit/cancel/delete events, ticket types, attendees & check-in, sales, admin users/venues/bookings/reports | ⏳ waiting on back-end endpoints (fake data only) |
+| Browse, event details, free checkout, My Bookings, cancel | ✅ (Cancel hides once a ticket is checked in) |
+| Organizer: My Events, create, edit, cancel, delete, ticket types | ✅ (edits go back to admin approval; events with sold tickets are locked) |
+| Organizer: check in by ticket code, Sales report | ✅ |
+| Admin: approve events, users, bookings, venues, categories, Sales & Attendance | ✅ |
+| Paid checkout, event photos, attendee list, editing users, adding organizers from admin | ⏳ waiting on back-end endpoints (fake data only) |
+
+Organizer and admin pages need the back end to serve `organizer.html` and `admin.html` under `/student/`.
 
 To make an admin account: sign up as an organizer, then run
 `node backend/promote-admin.mjs <email>` and log in again.

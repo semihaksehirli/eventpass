@@ -76,7 +76,7 @@ async function getAll(table) {
 
 // POST /api/{table}
 async function createRow(table, data) {
-  if (!USE_MOCK) return request("POST", "/" + table.toLowerCase(), data);
+  if (!USE_MOCK) return liveWrite("POST", table, null, data);
   const rows = loadTable(table);
   const key = TABLE_KEYS[table];
   const newRow = { [key]: rows.length ? Math.max(...rows.map(r => r[key])) + 1 : 1, ...data };
@@ -87,7 +87,7 @@ async function createRow(table, data) {
 
 // PUT /api/{table}/{id}
 async function updateRow(table, id, changes) {
-  if (!USE_MOCK) return request("PUT", "/" + table.toLowerCase() + "/" + id, changes);
+  if (!USE_MOCK) return liveWrite("PUT", table, id, changes);
   const rows = loadTable(table);
   const key = TABLE_KEYS[table];
   const row = rows.find(r => r[key] === id);
@@ -99,7 +99,7 @@ async function updateRow(table, id, changes) {
 
 // DELETE /api/{table}/{id}
 async function deleteRow(table, id) {
-  if (!USE_MOCK) return request("DELETE", "/" + table.toLowerCase() + "/" + id);
+  if (!USE_MOCK) return liveWrite("DELETE", table, id);
   const key = TABLE_KEYS[table];
   saveTable(table, loadTable(table).filter(r => r[key] !== id));
   return { deleted: id };
@@ -187,7 +187,10 @@ async function createBooking(userId, items, payment) {
 // POST /api/bookings/{id}/cancel
 // Cancels the booking, puts the seats back on sale and refunds the payment.
 async function cancelBooking(bookingId) {
-  if (!USE_MOCK) return request("POST", "/bookings/" + bookingId + "/cancel");
+  if (!USE_MOCK) {
+    const isAdmin = (getCurrentUser() || {}).Role === "Admin";
+    return request("POST", (isAdmin ? "/admin/bookings/" : "/bookings/") + bookingId + "/cancel");
+  }
   const booking = loadTable("Bookings").find(b => b.BookingID === bookingId);
   if (!booking || booking.Status !== "Confirmed") throw new Error("This booking can't be cancelled.");
 
@@ -210,35 +213,124 @@ async function setCheckedIn(bookingItemId, checkedIn) {
 }
 
 // ---------- Live dashboards (organizer + admin) ----------
-// These use the endpoints the back end has so far:
-//   GET  /api/categories, /api/venues, /api/events, /api/tickettypes   (approved catalog)
-//   GET  /api/organizer/events          organizer's own events (any status)
-//   POST /api/organizer/events          submit a new event as Pending
-//   GET  /api/admin/events/pending      events waiting for approval
-//   POST /api/admin/events/{id}/approve approve one
+// Endpoints used (see the back end README):
+//   Public:    GET /categories, /venues, /events, /tickettypes
+//   Organizer: GET/POST /organizer/events, GET/PUT/DELETE /organizer/events/{id},
+//              POST /organizer/events/{id}/cancel, POST|PUT|DELETE /organizer/events/{id}/ticket-types[/{typeId}],
+//              POST /organizer/check-in, GET /organizer/reports
+//   Admin:     GET /admin/events/pending, POST /admin/events/{id}/approve, GET/DELETE /admin/users,
+//              GET /admin/bookings, POST /admin/bookings/{id}/cancel, /admin/venues, /admin/categories, GET /admin/reports
+
+let liveTicketEvents = {}; // TicketTypeID -> EventID, needed for the ticket-type URLs
+
+// The API sends prices in cents and seats as "Reserved"; turn them into the shape the pages use
+function normalizeTicketType(t) {
+  const Price = t.Price !== undefined ? t.Price : (t.PriceCents || 0) / 100;
+  const QuantityAvailable = t.QuantityAvailable !== undefined ? t.QuantityAvailable : t.QuantityTotal - (t.Reserved || 0);
+  return { ...t, Price, QuantityAvailable };
+}
 
 // Loads what an organizer or admin dashboard needs, in the same shape as the fake data.
 async function loadLiveDashboard(role) {
-  const [Categories, Venues, catalog, TicketTypes] = await Promise.all(
-    ["/categories", "/venues", "/events", "/tickettypes"].map(path => request("GET", path)));
-  let Events = catalog;
+  const get = path => request("GET", path);
+  const [Categories, Venues, catalog, catalogTypes] = await Promise.all(
+    ["/categories", "/venues", "/events", "/tickettypes"].map(get));
+  const me = getCurrentUser();
+  let Events = catalog, TicketTypes = catalogTypes.map(normalizeTicketType);
+  let Users = [], Bookings = [], report = [];
+
   if (role === "Organizer") {
     // Their own events (any status) plus everyone's approved events for the browse page
-    const mine = await request("GET", "/organizer/events");
+    const mine = await get("/organizer/events");
     const mineIds = new Set(mine.map(e => e.EventID));
     Events = mine.concat(catalog.filter(e => !mineIds.has(e.EventID)));
+    // Full ticket types for their events, including pending ones the public list doesn't show
+    const details = await Promise.all(mine.map(e => get("/organizer/events/" + e.EventID)));
+    const ownTypes = details.flatMap(d => d.TicketTypes.map(normalizeTicketType));
+    const ownIds = new Set(ownTypes.map(t => t.TicketTypeID));
+    TicketTypes = ownTypes.concat(TicketTypes.filter(t => !ownIds.has(t.TicketTypeID)));
+    report = await get("/organizer/reports");
   }
-  if (role === "Admin") Events = catalog.concat(await request("GET", "/admin/events/pending"));
 
-  // The API doesn't list users yet, so show organizers by number
-  const me = getCurrentUser();
-  const Users = [...new Set(Events.map(e => e.OrganizerID))]
-    .filter(id => !me || id !== me.UserID)
-    .map(id => ({ UserID: id, FirstName: "Organizer", LastName: "#" + id, Role: "Organizer" }));
-  if (me) Users.push(me);
+  if (role === "Admin") {
+    const [pending, users, bookings, adminReport] = await Promise.all(
+      ["/admin/events/pending", "/admin/users", "/admin/bookings", "/admin/reports"].map(get));
+    Events = catalog.concat(pending);
+    Users = users;
+    Bookings = bookings;
+    report = adminReport;
+  }
 
-  return { Users, Categories, Venues, Events, TicketTypes,
-    Bookings: [], BookingItems: [], Payments: [], Tickets: [] };
+  // Organizers can't list users, so show other organizers by number
+  const known = new Set(Users.map(u => u.UserID));
+  if (me && !known.has(me.UserID)) { Users.push(me); known.add(me.UserID); }
+  Events.forEach(e => {
+    if (!known.has(e.OrganizerID)) {
+      Users.push({ UserID: e.OrganizerID, FirstName: "Organizer", LastName: "#" + e.OrganizerID, Role: "Organizer" });
+      known.add(e.OrganizerID);
+    }
+  });
+
+  liveTicketEvents = {};
+  TicketTypes.forEach(t => { liveTicketEvents[t.TicketTypeID] = t.EventID; });
+
+  // Sales numbers come straight from the report endpoint
+  const Reports = {};
+  report.forEach(r => { Reports[r.EventID] = r; });
+
+  return { Users, Categories, Venues, Events, TicketTypes, Bookings,
+    BookingItems: [], Payments: [], Tickets: [], Reports };
+}
+
+// Sends an add / edit / delete from the dashboards to the matching live endpoint
+async function liveWrite(method, table, id, data = {}) {
+  const notYet = () => { throw new Error("This isn't available on the live site yet."); };
+  const cents = price => Math.round(Number(price) * 100);
+  switch (table) {
+    case "Venues":
+    case "Categories": {
+      const base = "/admin/" + table.toLowerCase();
+      if (method === "POST") return request("POST", base, data);
+      if (method === "PUT") return request("PUT", base + "/" + id, data);
+      return request("DELETE", base + "/" + id);
+    }
+    case "Users":
+      if (method === "DELETE") return request("DELETE", "/admin/users/" + id);
+      return notYet();
+    case "Events": {
+      if (method === "DELETE") return request("DELETE", "/organizer/events/" + id);
+      if (method === "PUT" && data.Status === "Cancelled") return request("POST", "/organizer/events/" + id + "/cancel");
+      if (method === "PUT" && data.Status === "Active") return approveEvent(id);
+      if (method === "PUT" && !data.Status) {
+        const { VenueID, CategoryID, Title, Description, EventDate, StartTime } = data;
+        return request("PUT", "/organizer/events/" + id, { VenueID, CategoryID, Title, Description, EventDate, StartTime: (StartTime || "").slice(0, 5) });
+      }
+      return notYet();
+    }
+    case "TicketTypes": {
+      if (method === "POST") {
+        return request("POST", "/organizer/events/" + data.EventID + "/ticket-types",
+          { Name: data.Name, PriceCents: cents(data.Price), QuantityTotal: data.QuantityTotal });
+      }
+      const eventId = liveTicketEvents[id];
+      if (method === "DELETE") return request("DELETE", "/organizer/events/" + eventId + "/ticket-types/" + id);
+      return notYet();
+    }
+    default:
+      return notYet();
+  }
+}
+
+// Organizer scans or types a ticket code at the door
+async function checkInTicket(code) {
+  if (USE_MOCK) {
+    const ticket = loadTable("Tickets").find(t => t.TicketCode.toLowerCase() === code.trim().toLowerCase());
+    if (!ticket) throw new Error("Ticket not found for your events.");
+    const already = ticket.IsCheckedIn;
+    await setCheckedIn(ticket.BookingItemID, true);
+    return { TicketCode: ticket.TicketCode, CheckedIn: true, AlreadyCheckedIn: already };
+  }
+  return request("POST", "/organizer/check-in", { TicketCode: code.trim() });
 }
 
 // Organizer submits an event with its first ticket type. Prices go to the API in cents.

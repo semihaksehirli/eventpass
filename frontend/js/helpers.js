@@ -11,7 +11,10 @@ function esc(text) {
   return div.innerHTML;
 }
 
-function money(n) { return Number(n) === 0 ? "Free" : "$" + Number(n).toFixed(2); }
+function money(n) {
+  if (n === undefined || n === null || Number.isNaN(Number(n))) return "—"; // amount not sent by the API
+  return Number(n) === 0 ? "Free" : "$" + Number(n).toFixed(2);
+}
 
 function fmtDate(d) {
   if (!d) return "";
@@ -75,7 +78,9 @@ function eventsForBooking(bookingId) {
 }
 
 function bookingTicketCount(bookingId) {
-  return itemsForBooking(bookingId).reduce((sum, i) => sum + i.Quantity, 0);
+  const items = itemsForBooking(bookingId);
+  if (!items.length) return (find("Bookings", bookingId) || {}).TicketCount || 0; // live admin list sends a count
+  return items.reduce((sum, i) => sum + i.Quantity, 0);
 }
 
 async function loadAll() {
@@ -159,6 +164,11 @@ function bookingEvents(bookingId) {
 
 // Sales & attendance numbers for one event (confirmed bookings only)
 function eventSales(eventId) {
+  const live = db.Reports && db.Reports[eventId];
+  if (live) {
+    const capacity = capacityForEvent(eventId), sold = live.TicketsSold;
+    return { sold, revenue: live.RevenueCents / 100, checkedIn: live.Attendance, capacity, percent: pct(sold, capacity) };
+  }
   const typeIds = new Set(ticketsForEvent(eventId).map(t => t.TicketTypeID));
   const lines = db.BookingItems.filter(i => typeIds.has(i.TicketTypeID) &&
     (find("Bookings", i.BookingID) || {}).Status === "Confirmed");
@@ -214,7 +224,14 @@ const MAX_PER_TICKET = 10; // max tickets of one type per order
 
 // A booking can be cancelled while it's confirmed and none of its events have started yet
 function canCancel(booking) {
-  return booking.Status === "Confirmed" && bookingEvents(booking.BookingID).every(ev => !isPast(ev));
+  return booking.Status === "Confirmed" && !hasCheckedIn(booking) &&
+    bookingEvents(booking.BookingID).every(ev => !isPast(ev));
+}
+
+// True once any ticket in the booking was scanned at the door (then it can't be cancelled)
+function hasCheckedIn(booking) {
+  if (booking.Attendance > 0) return true; // admin booking list sends a count
+  return itemsForBooking(booking.BookingID).some(i => ticketsForItem(i.BookingItemID).some(t => t.IsCheckedIn));
 }
 
 // Simple yes/no pop-up for student pages (builds its own HTML)

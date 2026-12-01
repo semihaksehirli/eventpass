@@ -188,7 +188,7 @@ function editEvent(id, organizerId = null) {
     html: fields.map(fieldHtml).join(""),
     onSave: async () => {
       await updateRow("Events", id, await readEvent(fields, organizerId));
-      toast("Event updated.");
+      toast(USE_MOCK ? "Event updated." : "Event updated and sent to an admin for approval again.");
     }
   });
 }
@@ -222,11 +222,16 @@ function manageTickets(eventId) {
 
 async function deleteTicketType(id) {
   const t = find("TicketTypes", id);
-  if (db.BookingItems.some(i => i.TicketTypeID === id)) {
+  if (db.BookingItems.some(i => i.TicketTypeID === id) || t.QuantityTotal > t.QuantityAvailable) {
     showMessage(modalMessage, "Students already booked this ticket type, so it can't be removed.", "error");
     return;
   }
-  await deleteRow("TicketTypes", id);
+  try {
+    await deleteRow("TicketTypes", id);
+  } catch (err) {
+    showMessage(modalMessage, err.message, "error");
+    return;
+  }
   await loadAll();
   renderAll();
   manageTickets(t.EventID);
@@ -239,6 +244,10 @@ function toggleEvent(id) {
   // Restoring: admins make it Active again; organizers send it back for approval
   const next = ev.Status !== "Cancelled" ? "Cancelled" : (isAdmin ? "Active" : "Pending");
   const booked = soldForEvent(id);
+  if (!USE_MOCK && next === "Cancelled" && booked > 0) {
+    toast("Events with sold tickets can't be cancelled on the live site.");
+    return;
+  }
   const text = next === "Cancelled"
     ? `"${ev.Title}" will be cancelled and hidden from students.` +
       (booked ? ` ${booked} ticket(s) are booked — those students will see it's cancelled and can cancel for a refund.` : "")
@@ -252,12 +261,12 @@ function toggleEvent(id) {
 function deleteEvent(id) {
   const ev = find("Events", id);
   const ticketIds = ticketsForEvent(id).map(t => t.TicketTypeID);
-  if (db.BookingItems.some(i => ticketIds.includes(i.TicketTypeID))) {
-    toast("This event has bookings — cancel it instead of deleting.");
+  if (db.BookingItems.some(i => ticketIds.includes(i.TicketTypeID)) || soldForEvent(id) > 0) {
+    toast(USE_MOCK ? "This event has bookings — cancel it instead of deleting." : "Events with sold tickets can't be deleted.");
     return;
   }
   confirmModal("Delete event?", `"${ev.Title}" and its ticket types will be permanently deleted.`, async () => {
-    for (const tid of ticketIds) await deleteRow("TicketTypes", tid);
+    if (USE_MOCK) for (const tid of ticketIds) await deleteRow("TicketTypes", tid); // the API removes them itself
     await deleteRow("Events", id);
     toast("Event deleted.");
   });
@@ -278,7 +287,7 @@ function eventRowHtml(e, showOrganizer) {
       <td>${badge(e.Status)}</td>
       <td class="actions">
         ${showOrganizer && e.Status === "Pending" ? `<button class="link-btn approve" data-action="approve-event" data-id="${e.EventID}">Approve</button>` : ""}
-        ${USE_MOCK ? manageButtons(e, showOrganizer) : (showOrganizer && e.Status === "Pending" ? "" : `<span class="list-sub">More actions coming soon</span>`)}
+        ${USE_MOCK || !showOrganizer ? manageButtons(e, showOrganizer) : ""}
       </td>
     </tr>`;
 }
@@ -288,8 +297,9 @@ function manageButtons(e, showOrganizer) {
   return `
         <button class="link-btn" data-action="edit-event" data-id="${e.EventID}">Edit</button>
         <button class="link-btn" data-action="tickets" data-id="${e.EventID}">Tickets</button>
-        ${showOrganizer ? "" : `<button class="link-btn" data-action="view-attendees" data-id="${e.EventID}">Attendees</button>`}
-        <button class="link-btn" data-action="toggle-event" data-id="${e.EventID}">${e.Status === "Cancelled" ? "Restore" : "Cancel"}</button>
+        ${showOrganizer || !USE_MOCK ? "" : `<button class="link-btn" data-action="view-attendees" data-id="${e.EventID}">Attendees</button>`}
+        ${e.Status === "Cancelled" && !USE_MOCK ? "" :
+          `<button class="link-btn" data-action="toggle-event" data-id="${e.EventID}">${e.Status === "Cancelled" ? "Restore" : "Cancel"}</button>`}
         <button class="link-btn danger" data-action="delete-event" data-id="${e.EventID}">Delete</button>`;
 }
 

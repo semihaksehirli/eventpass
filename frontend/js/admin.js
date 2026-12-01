@@ -6,8 +6,13 @@ const admin = requireLogin(["Admin"]);
 
 function renderOverview() {
   const confirmed = db.Bookings.filter(b => b.Status === "Confirmed");
-  const ticketsSold = confirmed.reduce((sum, b) => sum + bookingTicketCount(b.BookingID), 0);
-  const revenue = confirmed.reduce((sum, b) => sum + Number(b.TotalAmount), 0);
+  let ticketsSold = confirmed.reduce((sum, b) => sum + bookingTicketCount(b.BookingID), 0);
+  let revenue = confirmed.reduce((sum, b) => sum + (Number(b.TotalAmount) || 0), 0);
+  if (db.Reports) { // live site: totals come from the report endpoint
+    const rows = Object.values(db.Reports);
+    ticketsSold = rows.reduce((sum, r) => sum + r.TicketsSold, 0);
+    revenue = rows.reduce((sum, r) => sum + r.RevenueCents / 100, 0);
+  }
   const students = db.Users.filter(u => u.Role === "Customer").length;
   const upcoming = db.Events.filter(e => e.Status === "Active" && e.EventDate >= today())
     .sort((a, b) => a.EventDate.localeCompare(b.EventDate));
@@ -101,7 +106,7 @@ function renderUsers() {
         <td>${badge(u.Role)}</td>
         <td>${fmtDate(u.CreatedAt)}</td>
         <td class="actions">
-          <button class="link-btn" data-action="edit-user" data-id="${u.UserID}">Edit</button>
+          ${USE_MOCK ? `<button class="link-btn" data-action="edit-user" data-id="${u.UserID}">Edit</button>` : ""}
           ${u.UserID !== admin.UserID ? `<button class="link-btn danger" data-action="delete-user" data-id="${u.UserID}">Delete</button>` : ""}
         </td>
       </tr>`).join("") || `<tr><td colspan="7" class="empty">No users found.</td></tr>`}`;
@@ -280,14 +285,15 @@ function renderBookings() {
       <tr>
         <td>${b.BookingID}</td>
         <td><strong>${esc(fullName(u))}</strong><div class="list-sub">${esc(u && u.StudentID ? u.StudentID : "")}</div></td>
-        <td>${esc(eventsForBooking(b.BookingID).join(", "))}</td>
+        <td>${esc(eventsForBooking(b.BookingID).join(", ") || "—")}</td>
         <td>${bookingTicketCount(b.BookingID)}</td>
         <td>${money(b.TotalAmount)}</td>
         <td>${pay ? esc(pay.PaymentMethod) + "<div>" + badge(pay.Status) + "</div>" : "—"}</td>
         <td>${fmtDate(b.BookingDate)}</td>
         <td>${badge(b.Status)}</td>
-        <td class="actions">${b.Status === "Confirmed"
-          ? `<button class="link-btn danger" data-action="cancel-booking" data-id="${b.BookingID}">Cancel</button>` : "—"}</td>
+        <td class="actions">${canCancel(b)
+          ? `<button class="link-btn danger" data-action="cancel-booking" data-id="${b.BookingID}">Cancel</button>`
+          : hasCheckedIn(b) ? `<span class="list-sub">Checked in</span>` : "—"}</td>
       </tr>`;
     }).join("") || `<tr><td colspan="9" class="empty">No bookings found.</td></tr>`}`;
 }
@@ -361,16 +367,13 @@ function renderAll() {
   renderReports();
 }
 
-// Live site: only event approval is connected to the back end so far
+// Live site: hide the few things the back end can't do yet
 function setUpLiveMode() {
   if (USE_MOCK) return;
-  document.querySelectorAll(".tab-btn").forEach(btn => {
-    if (btn.dataset.tab !== "events") btn.classList.add("hidden");
-  });
-  document.querySelector('[data-tab="events"]').click();
-  document.getElementById("add-event-btn").classList.add("hidden");
-  document.getElementById("tab-events").insertAdjacentHTML("afterbegin",
-    `<div class="pending-banner live-note">Connected to the live database: approved and pending events. Users, venues, bookings and reports will appear here once the back end supports them.</div>`);
+  document.getElementById("add-event-btn").classList.add("hidden");     // events are created by organizers
+  document.getElementById("add-organizer-btn").classList.add("hidden"); // organizers sign up themselves
+  document.getElementById("tab-overview").insertAdjacentHTML("afterbegin",
+    `<div class="pending-banner live-note">Connected to the live database. Organizers manage their own events; paid checkout isn't live yet.</div>`);
 }
 
 if (admin) {
