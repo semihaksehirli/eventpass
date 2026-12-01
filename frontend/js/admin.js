@@ -6,8 +6,13 @@ const admin = requireLogin(["Admin"]);
 
 function renderOverview() {
   const confirmed = db.Bookings.filter(b => b.Status === "Confirmed");
-  const ticketsSold = confirmed.reduce((sum, b) => sum + bookingTicketCount(b.BookingID), 0);
-  const revenue = confirmed.reduce((sum, b) => sum + Number(b.TotalAmount), 0);
+  let ticketsSold = confirmed.reduce((sum, b) => sum + bookingTicketCount(b.BookingID), 0);
+  let revenue = confirmed.reduce((sum, b) => sum + (Number(b.TotalAmount) || 0), 0);
+  if (db.Reports) { // live site: totals come from the report endpoint
+    const rows = Object.values(db.Reports);
+    ticketsSold = rows.reduce((sum, r) => sum + r.TicketsSold, 0);
+    revenue = rows.reduce((sum, r) => sum + r.RevenueCents / 100, 0);
+  }
   const students = db.Users.filter(u => u.Role === "Customer").length;
   const upcoming = db.Events.filter(e => e.Status === "Active" && e.EventDate >= today())
     .sort((a, b) => a.EventDate.localeCompare(b.EventDate));
@@ -31,7 +36,7 @@ function renderOverview() {
   document.getElementById("recent-list").innerHTML = recent.map(b => `
     <div class="list-item">
       <div><strong>${esc(fullName(find("Users", b.UserID)))}</strong><div class="list-sub">${esc(eventsForBooking(b.BookingID).join(", "))}</div></div>
-      <div style="text-align:right">${money(b.TotalAmount)}<div class="list-sub">${badge(b.Status)}</div></div>
+      <div style="text-align:right">${USE_MOCK ? money(b.TotalAmount) : bookingTicketCount(b.BookingID) + " ticket(s)"}<div class="list-sub">${badge(b.Status)}</div></div>
     </div>`).join("") || `<p class="list-sub">No bookings yet.</p>`;
 }
 
@@ -69,7 +74,7 @@ actions["edit-event"] = id => editEvent(id, null);
 actions["approve-event"] = id => {
   const ev = find("Events", id);
   confirmModal("Approve event?", `"${ev.Title}" by ${fullName(find("Users", ev.OrganizerID))} will go live for students.`, async () => {
-    await updateRow("Events", id, { Status: "Active" });
+    await approveEvent(id);
     toast("Event approved.");
   });
   document.getElementById("modal-save").className = "btn"; // green-light, not a danger action
@@ -101,7 +106,7 @@ function renderUsers() {
         <td>${badge(u.Role)}</td>
         <td>${fmtDate(u.CreatedAt)}</td>
         <td class="actions">
-          <button class="link-btn" data-action="edit-user" data-id="${u.UserID}">Edit</button>
+          ${USE_MOCK ? `<button class="link-btn" data-action="edit-user" data-id="${u.UserID}">Edit</button>` : ""}
           ${u.UserID !== admin.UserID ? `<button class="link-btn danger" data-action="delete-user" data-id="${u.UserID}">Delete</button>` : ""}
         </td>
       </tr>`).join("") || `<tr><td colspan="7" class="empty">No users found.</td></tr>`}`;
@@ -271,8 +276,10 @@ function renderBookings() {
       return [fullName(u), u ? u.StudentID : "", ...eventsForBooking(b.BookingID)].join(" ").toLowerCase().includes(search);
     });
 
+  // The live API lists bookings without event names, totals or payments, so those columns only show with fake data
+  const full = USE_MOCK;
   document.getElementById("bookings-table").innerHTML = `
-    <tr><th>#</th><th>Student</th><th>Event(s)</th><th>Tickets</th><th>Total</th><th>Payment</th><th>Date</th><th>Status</th><th>Actions</th></tr>
+    <tr><th>#</th><th>Student</th>${full ? "<th>Event(s)</th>" : ""}<th>Tickets</th>${full ? "<th>Total</th><th>Payment</th>" : "<th>Checked in</th>"}<th>Date</th><th>Status</th><th>Actions</th></tr>
     ${rows.map(b => {
       const u = find("Users", b.UserID);
       const pay = paymentForBooking(b.BookingID);
@@ -280,14 +287,15 @@ function renderBookings() {
       <tr>
         <td>${b.BookingID}</td>
         <td><strong>${esc(fullName(u))}</strong><div class="list-sub">${esc(u && u.StudentID ? u.StudentID : "")}</div></td>
-        <td>${esc(eventsForBooking(b.BookingID).join(", "))}</td>
+        ${full ? `<td>${esc(eventsForBooking(b.BookingID).join(", ") || "—")}</td>` : ""}
         <td>${bookingTicketCount(b.BookingID)}</td>
-        <td>${money(b.TotalAmount)}</td>
-        <td>${pay ? esc(pay.PaymentMethod) + "<div>" + badge(pay.Status) + "</div>" : "—"}</td>
+        ${full ? `<td>${money(b.TotalAmount)}</td>
+        <td>${pay ? esc(pay.PaymentMethod) + "<div>" + badge(pay.Status) + "</div>" : "—"}</td>` : `<td>${b.Attendance || 0}</td>`}
         <td>${fmtDate(b.BookingDate)}</td>
         <td>${badge(b.Status)}</td>
-        <td class="actions">${b.Status === "Confirmed"
-          ? `<button class="link-btn danger" data-action="cancel-booking" data-id="${b.BookingID}">Cancel</button>` : "—"}</td>
+        <td class="actions">${canCancel(b)
+          ? `<button class="link-btn danger" data-action="cancel-booking" data-id="${b.BookingID}">Cancel</button>`
+          : hasCheckedIn(b) ? `<span class="list-sub">Checked in</span>` : "—"}</td>
       </tr>`;
     }).join("") || `<tr><td colspan="9" class="empty">No bookings found.</td></tr>`}`;
 }
@@ -361,4 +369,16 @@ function renderAll() {
   renderReports();
 }
 
-if (admin) loadAll().then(renderAll);
+// Live site: hide the few things the back end can't do yet
+function setUpLiveMode() {
+  if (USE_MOCK) return;
+  document.getElementById("add-event-btn").classList.add("hidden");     // events are created by organizers
+  document.getElementById("add-organizer-btn").classList.add("hidden"); // organizers sign up themselves
+  document.getElementById("tab-overview").insertAdjacentHTML("afterbegin",
+    `<div class="pending-banner live-note">Connected to the live database. Organizers manage their own events; paid checkout isn't live yet.</div>`);
+}
+
+if (admin) {
+  setUpLiveMode();
+  loadAll().then(renderAll).catch(err => toast(err.message));
+}

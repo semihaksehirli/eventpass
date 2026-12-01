@@ -51,12 +51,22 @@
       <!-- ATTENDEES -->
       <div class="tab hidden" id="tab-attendees">
         <div class="tab-header"><h1>Attendees &amp; Check-in</h1></div>
+        <form class="checkin-box" id="checkin-form" novalidate>
+          <label for="checkin-code">Check in a ticket</label>
+          <div class="checkin-row">
+            <input type="text" id="checkin-code" placeholder="Type or scan the ticket code, e.g. EP-0001-11" autocomplete="off">
+            <button class="btn btn-small" type="submit">Check in</button>
+          </div>
+          <div id="checkin-result" class="message"></div>
+        </form>
+        <div id="attendee-list">
         <div class="toolbar">
           <select id="attendee-event-filter"></select>
           <input type="text" id="attendee-search" placeholder="Search by name, email or student ID...">
         </div>
         <p class="list-sub" id="attendee-summary" style="margin-bottom:10px"></p>
         <div class="table-wrap"><table id="attendees-table"></table></div>
+        </div>
       </div>
 
       <!-- SALES -->

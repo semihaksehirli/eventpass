@@ -2,6 +2,7 @@
 
 Plain HTML, CSS and JavaScript. Open `login.html` in a browser (or use VS Code Live Server).
 It runs on fake data saved in the browser until the back end is ready (see `js/api.js`).
+The sample events are dated relative to today, so they always show as upcoming in a demo.
 
 ## Test accounts
 
@@ -42,3 +43,22 @@ It runs on fake data saved in the browser until the back end is ready (see `js/a
 1. Start the back end.
 2. In `js/api.js` set `USE_MOCK = false` (and `API_BASE_URL` if it isn't on port 3000).
 3. Open `login.html` with Live Server.
+
+## Live site (with the back end)
+
+Run `node backend/server.mjs` and open http://127.0.0.1:3000/student/login.html.
+Pages opened under `/student/` use the real API; opening the files directly keeps the fake data.
+
+| Screen | Connected to the API |
+| --- | --- |
+| Sign up / log in (student, organizer, admin) | ✅ |
+| Browse, event details, free checkout, My Bookings, cancel | ✅ (Cancel hides once a ticket is checked in) |
+| Organizer: My Events, create, edit, cancel, delete, ticket types | ✅ (edits go back to admin approval; events with sold tickets are locked) |
+| Organizer: check in by ticket code, Sales report | ✅ |
+| Admin: approve events, users, bookings, venues, categories, Sales & Attendance | ✅ |
+| Paid checkout, event photos, attendee list, editing users, adding organizers from admin | ⏳ waiting on back-end endpoints (fake data only) |
+
+Organizer and admin pages need the back end to serve `organizer.html` and `admin.html` under `/student/`.
+
+To make an admin account: sign up as an organizer, then run
+`node backend/promote-admin.mjs <email>` and log in again.

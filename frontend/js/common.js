@@ -117,9 +117,10 @@ function eventFields(ev = {}, organizerId = null) {
   }
   fields.push(
     { id: "EventDate", label: "Date", type: "date", value: ev.EventDate, required: true },
-    { id: "StartTime", label: "Start time", type: "time", value: ev.StartTime, required: true },
-    { id: "Image", label: "Event photo (optional)", type: "image", preview: ev.EventID ? eventImage(ev) : "" }
+    { id: "StartTime", label: "Start time", type: "time", value: ev.StartTime, required: true }
   );
+  // The back end doesn't store photos yet, so the photo field only shows with the fake data
+  if (USE_MOCK) fields.push({ id: "Image", label: "Event photo (optional)", type: "image", preview: ev.EventID ? eventImage(ev) : "" });
   return fields;
 }
 
@@ -134,7 +135,8 @@ async function readEvent(fields, organizerId) {
     CategoryID: Number(v.CategoryID), VenueID: Number(v.VenueID), OrganizerID: orgId,
     EventDate: v.EventDate, StartTime: v.StartTime
   };
-  const photo = await readImageFile(document.getElementById("f-Image").files[0]);
+  const photoInput = document.getElementById("f-Image");
+  const photo = photoInput && await readImageFile(photoInput.files[0]);
   if (photo) data.ImageURL = photo;
   return data;
 }
@@ -167,8 +169,12 @@ function addEvent(organizerId = null) {
       const data = await readEvent(fields, organizerId);
       const ticket = readTicket(tFields);
       // Organizers' new events wait for an admin to approve them; admins' go live right away
-      const ev = await createRow("Events", { ...data, Status: organizerId ? "Pending" : "Active" });
-      await createRow("TicketTypes", { EventID: ev.EventID, ...ticket });
+      if (organizerId) {
+        await submitEvent(data, ticket);
+      } else {
+        const ev = await createRow("Events", { ...data, Status: "Active" });
+        await createRow("TicketTypes", { EventID: ev.EventID, ...ticket });
+      }
       toast(organizerId ? "Event sent to an admin for approval." : "Event added.");
     }
   });
@@ -182,7 +188,7 @@ function editEvent(id, organizerId = null) {
     html: fields.map(fieldHtml).join(""),
     onSave: async () => {
       await updateRow("Events", id, await readEvent(fields, organizerId));
-      toast("Event updated.");
+      toast(USE_MOCK ? "Event updated." : "Event updated and sent to an admin for approval again.");
     }
   });
 }
@@ -216,11 +222,16 @@ function manageTickets(eventId) {
 
 async function deleteTicketType(id) {
   const t = find("TicketTypes", id);
-  if (db.BookingItems.some(i => i.TicketTypeID === id)) {
+  if (db.BookingItems.some(i => i.TicketTypeID === id) || t.QuantityTotal > t.QuantityAvailable) {
     showMessage(modalMessage, "Students already booked this ticket type, so it can't be removed.", "error");
     return;
   }
-  await deleteRow("TicketTypes", id);
+  try {
+    await deleteRow("TicketTypes", id);
+  } catch (err) {
+    showMessage(modalMessage, err.message, "error");
+    return;
+  }
   await loadAll();
   renderAll();
   manageTickets(t.EventID);
@@ -233,6 +244,10 @@ function toggleEvent(id) {
   // Restoring: admins make it Active again; organizers send it back for approval
   const next = ev.Status !== "Cancelled" ? "Cancelled" : (isAdmin ? "Active" : "Pending");
   const booked = soldForEvent(id);
+  if (!USE_MOCK && next === "Cancelled" && booked > 0) {
+    toast("Events with sold tickets can't be cancelled on the live site.");
+    return;
+  }
   const text = next === "Cancelled"
     ? `"${ev.Title}" will be cancelled and hidden from students.` +
       (booked ? ` ${booked} ticket(s) are booked — those students will see it's cancelled and can cancel for a refund.` : "")
@@ -246,12 +261,12 @@ function toggleEvent(id) {
 function deleteEvent(id) {
   const ev = find("Events", id);
   const ticketIds = ticketsForEvent(id).map(t => t.TicketTypeID);
-  if (db.BookingItems.some(i => ticketIds.includes(i.TicketTypeID))) {
-    toast("This event has bookings — cancel it instead of deleting.");
+  if (db.BookingItems.some(i => ticketIds.includes(i.TicketTypeID)) || soldForEvent(id) > 0) {
+    toast(USE_MOCK ? "This event has bookings — cancel it instead of deleting." : "Events with sold tickets can't be deleted.");
     return;
   }
   confirmModal("Delete event?", `"${ev.Title}" and its ticket types will be permanently deleted.`, async () => {
-    for (const tid of ticketIds) await deleteRow("TicketTypes", tid);
+    if (USE_MOCK) for (const tid of ticketIds) await deleteRow("TicketTypes", tid); // the API removes them itself
     await deleteRow("Events", id);
     toast("Event deleted.");
   });
@@ -272,13 +287,23 @@ function eventRowHtml(e, showOrganizer) {
       <td>${badge(e.Status)}</td>
       <td class="actions">
         ${showOrganizer && e.Status === "Pending" ? `<button class="link-btn approve" data-action="approve-event" data-id="${e.EventID}">Approve</button>` : ""}
-        <button class="link-btn" data-action="edit-event" data-id="${e.EventID}">Edit</button>
-        <button class="link-btn" data-action="tickets" data-id="${e.EventID}">Tickets</button>
-        ${showOrganizer ? "" : `<button class="link-btn" data-action="view-attendees" data-id="${e.EventID}">Attendees</button>`}
-        <button class="link-btn" data-action="toggle-event" data-id="${e.EventID}">${e.Status === "Cancelled" ? "Restore" : "Cancel"}</button>
-        <button class="link-btn danger" data-action="delete-event" data-id="${e.EventID}">Delete</button>
+        ${USE_MOCK ? manageButtons(e, showOrganizer)
+          : showOrganizer ? "" // admins can only approve on the live site
+          : soldForEvent(e.EventID) > 0 ? `<button class="link-btn" data-action="tickets" data-id="${e.EventID}">Tickets</button><span class="list-sub">Locked: tickets sold</span>`
+          : manageButtons(e, showOrganizer)}
       </td>
     </tr>`;
+}
+
+// Edit / tickets / cancel / delete — only with the fake data until the back end has these endpoints
+function manageButtons(e, showOrganizer) {
+  return `
+        <button class="link-btn" data-action="edit-event" data-id="${e.EventID}">Edit</button>
+        <button class="link-btn" data-action="tickets" data-id="${e.EventID}">Tickets</button>
+        ${showOrganizer || !USE_MOCK ? "" : `<button class="link-btn" data-action="view-attendees" data-id="${e.EventID}">Attendees</button>`}
+        ${e.Status === "Cancelled" && !USE_MOCK ? "" :
+          `<button class="link-btn" data-action="toggle-event" data-id="${e.EventID}">${e.Status === "Cancelled" ? "Restore" : "Cancel"}</button>`}
+        <button class="link-btn danger" data-action="delete-event" data-id="${e.EventID}">Delete</button>`;
 }
 
 // ---------- Button clicks ----------

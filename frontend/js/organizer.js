@@ -25,16 +25,16 @@ function myBookingLines() {
 
 function renderStats() {
   const mine = myEvents();
-  const confirmedLines = myBookingLines().filter(l => l.booking.Status === "Confirmed");
-  const ticketsSold = confirmedLines.reduce((sum, l) => sum + l.item.Quantity, 0);
-  const revenue = confirmedLines.reduce((sum, l) => sum + l.item.Quantity * l.item.UnitPrice, 0);
+  const sales = mine.map(e => eventSales(e.EventID));
+  const ticketsSold = sales.reduce((sum, s) => sum + s.sold, 0);
+  const revenue = sales.reduce((sum, s) => sum + s.revenue, 0);
+  const checkedIn = sales.reduce((sum, s) => sum + s.checkedIn, 0);
   const upcoming = mine.filter(e => e.Status === "Active" && !isPast(e)).length;
-  const attendees = new Set(confirmedLines.map(l => l.booking.UserID)).size;
 
   document.getElementById("stats").innerHTML = [
     ["Upcoming events", upcoming],
     ["Tickets sold", ticketsSold],
-    ["Students attending", attendees],
+    ["Checked in", checkedIn],
     ["Revenue", "$" + revenue.toFixed(2)]
   ].map(([label, value]) => `<div class="stat"><div class="stat-label">${label}</div><div class="stat-value">${value}</div></div>`).join("");
 }
@@ -139,6 +139,25 @@ async function checkIn(itemId, value) {
 actions["check-in"] = id => checkIn(id, true);
 actions["undo-check-in"] = id => checkIn(id, false);
 
+// Check in by ticket code (works with the fake data and the live API)
+document.getElementById("checkin-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const input = document.getElementById("checkin-code");
+  const result = document.getElementById("checkin-result");
+  if (!input.value.trim()) { showMessage(result, "Enter a ticket code.", "error"); return; }
+  try {
+    const r = await checkInTicket(input.value);
+    showMessage(result, r.AlreadyCheckedIn ? `${r.TicketCode} was already checked in.` : `${r.TicketCode} checked in.`,
+      r.AlreadyCheckedIn ? "error" : "success");
+    input.value = "";
+    await loadAll();
+    renderAll();
+  } catch (err) {
+    showMessage(result, err.message, "error");
+  }
+  input.focus();
+});
+
 // ---------- Sales ----------
 
 function renderSales() {
@@ -162,4 +181,17 @@ function renderAll() {
   renderSales();
 }
 
-if (organizer) loadAll().then(renderAll);
+// Live site: the API checks tickets in by code but doesn't list attendees yet
+function setUpLiveMode() {
+  if (USE_MOCK) return;
+  document.querySelector('[data-tab="attendees"]').textContent = "Check-in";
+  document.querySelector("#tab-attendees h1").textContent = "Check-in";
+  document.getElementById("attendee-list").classList.add("hidden");
+  document.getElementById("tab-events").insertAdjacentHTML("afterbegin",
+    `<div class="pending-banner live-note">Connected to the live database. New and edited events go to an admin for approval. Events with sold tickets can't be edited, cancelled or deleted.</div>`);
+}
+
+if (organizer) {
+  setUpLiveMode();
+  loadAll().then(renderAll).catch(err => toast(err.message));
+}

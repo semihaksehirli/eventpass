@@ -28,8 +28,8 @@ function render() {
     const evs = bookingEvents(b.BookingID);
     const first = evs[0];
     const items = itemsForBooking(b.BookingID);
-    const attended = items.some(i => ticketsForItem(i.BookingItemID).some(t => t.IsCheckedIn));
-    const status = b.Status === "Cancelled" ? "Cancelled" : view === "past" ? (attended ? "Attended" : "Confirmed") : "Confirmed";
+    const attended = hasCheckedIn(b);
+    const status = b.Status === "Cancelled" ? "Cancelled" : attended ? "Attended" : "Confirmed";
     return `
       <div class="booking-card">
         ${first ? `<img src="${esc(eventImage(first))}" alt="">` : ""}
