@@ -2,6 +2,7 @@
 
 Plain HTML, CSS and JavaScript. Open `login.html` in a browser (or use VS Code Live Server).
 It runs on fake data saved in the browser until the back end is ready (see `js/api.js`).
+The sample events are dated relative to today, so they always show as upcoming in a demo.
 
 ## Test accounts
 

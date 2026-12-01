@@ -36,7 +36,7 @@ function renderOverview() {
   document.getElementById("recent-list").innerHTML = recent.map(b => `
     <div class="list-item">
       <div><strong>${esc(fullName(find("Users", b.UserID)))}</strong><div class="list-sub">${esc(eventsForBooking(b.BookingID).join(", "))}</div></div>
-      <div style="text-align:right">${money(b.TotalAmount)}<div class="list-sub">${badge(b.Status)}</div></div>
+      <div style="text-align:right">${USE_MOCK ? money(b.TotalAmount) : bookingTicketCount(b.BookingID) + " ticket(s)"}<div class="list-sub">${badge(b.Status)}</div></div>
     </div>`).join("") || `<p class="list-sub">No bookings yet.</p>`;
 }
 
@@ -276,8 +276,10 @@ function renderBookings() {
       return [fullName(u), u ? u.StudentID : "", ...eventsForBooking(b.BookingID)].join(" ").toLowerCase().includes(search);
     });
 
+  // The live API lists bookings without event names, totals or payments, so those columns only show with fake data
+  const full = USE_MOCK;
   document.getElementById("bookings-table").innerHTML = `
-    <tr><th>#</th><th>Student</th><th>Event(s)</th><th>Tickets</th><th>Total</th><th>Payment</th><th>Date</th><th>Status</th><th>Actions</th></tr>
+    <tr><th>#</th><th>Student</th>${full ? "<th>Event(s)</th>" : ""}<th>Tickets</th>${full ? "<th>Total</th><th>Payment</th>" : "<th>Checked in</th>"}<th>Date</th><th>Status</th><th>Actions</th></tr>
     ${rows.map(b => {
       const u = find("Users", b.UserID);
       const pay = paymentForBooking(b.BookingID);
@@ -285,10 +287,10 @@ function renderBookings() {
       <tr>
         <td>${b.BookingID}</td>
         <td><strong>${esc(fullName(u))}</strong><div class="list-sub">${esc(u && u.StudentID ? u.StudentID : "")}</div></td>
-        <td>${esc(eventsForBooking(b.BookingID).join(", ") || "—")}</td>
+        ${full ? `<td>${esc(eventsForBooking(b.BookingID).join(", ") || "—")}</td>` : ""}
         <td>${bookingTicketCount(b.BookingID)}</td>
-        <td>${money(b.TotalAmount)}</td>
-        <td>${pay ? esc(pay.PaymentMethod) + "<div>" + badge(pay.Status) + "</div>" : "—"}</td>
+        ${full ? `<td>${money(b.TotalAmount)}</td>
+        <td>${pay ? esc(pay.PaymentMethod) + "<div>" + badge(pay.Status) + "</div>" : "—"}</td>` : `<td>${b.Attendance || 0}</td>`}
         <td>${fmtDate(b.BookingDate)}</td>
         <td>${badge(b.Status)}</td>
         <td class="actions">${canCancel(b)

@@ -287,7 +287,10 @@ function eventRowHtml(e, showOrganizer) {
       <td>${badge(e.Status)}</td>
       <td class="actions">
         ${showOrganizer && e.Status === "Pending" ? `<button class="link-btn approve" data-action="approve-event" data-id="${e.EventID}">Approve</button>` : ""}
-        ${USE_MOCK || !showOrganizer ? manageButtons(e, showOrganizer) : ""}
+        ${USE_MOCK ? manageButtons(e, showOrganizer)
+          : showOrganizer ? "" // admins can only approve on the live site
+          : soldForEvent(e.EventID) > 0 ? `<button class="link-btn" data-action="tickets" data-id="${e.EventID}">Tickets</button><span class="list-sub">Locked: tickets sold</span>`
+          : manageButtons(e, showOrganizer)}
       </td>
     </tr>`;
 }

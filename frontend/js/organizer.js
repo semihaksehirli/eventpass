@@ -185,6 +185,7 @@ function renderAll() {
 function setUpLiveMode() {
   if (USE_MOCK) return;
   document.querySelector('[data-tab="attendees"]').textContent = "Check-in";
+  document.querySelector("#tab-attendees h1").textContent = "Check-in";
   document.getElementById("attendee-list").classList.add("hidden");
   document.getElementById("tab-events").insertAdjacentHTML("afterbegin",
     `<div class="pending-banner live-note">Connected to the live database. New and edited events go to an admin for approval. Events with sold tickets can't be edited, cancelled or deleted.</div>`);
