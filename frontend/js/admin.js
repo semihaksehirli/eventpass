@@ -329,14 +329,19 @@ function renderReports() {
 
   document.getElementById("report-events").innerHTML = salesTableHtml(events, true);
 
-  document.getElementById("report-categories").innerHTML = `
-    <tr><th>Category</th><th>Events</th><th>Tickets sold</th><th>% sold</th><th>Revenue</th></tr>
+    document.getElementById("report-categories").innerHTML = `
+    <tr><th>Category</th><th>Events</th><th>Tickets sold</th><th>% sold</th><th>Checked in</th><th>Attendance</th><th>Revenue</th></tr>
     ${db.Categories.map(c => {
       const evs = events.filter(e => e.CategoryID === c.CategoryID);
-      const s = evs.map(e => eventSales(e.EventID)).reduce((t, x) => ({ sold: t.sold + x.sold, capacity: t.capacity + x.capacity, revenue: t.revenue + x.revenue }), { sold: 0, capacity: 0, revenue: 0 });
+      const s = evs.map(e => eventSales(e.EventID)).reduce((t, x) => ({ sold: t.sold + x.sold, capacity: t.capacity + x.capacity, revenue: t.revenue + x.revenue, checkedIn: t.checkedIn + x.checkedIn }), { sold: 0, capacity: 0, revenue: 0, checkedIn: 0 });
+      const past = evs.filter(isPast).map(e => eventSales(e.EventID));
+      const pastSold = past.reduce((n, x) => n + x.sold, 0);
+      const pastIn = past.reduce((n, x) => n + x.checkedIn, 0);
       const pctSold = pct(s.sold, s.capacity);
       return `<tr><td><strong>${esc(c.Name)}</strong></td><td>${evs.length}</td><td>${s.sold}</td>
-        <td>${barHtml(pctSold)}<div class="list-sub">${pctSold}%</div></td><td>$${s.revenue.toFixed(2)}</td></tr>`;
+        <td>${barHtml(pctSold)}<div class="list-sub">${pctSold}%</div></td>
+        <td>${s.checkedIn}</td><td>${pastSold ? Math.round(pastIn / pastSold * 100) + "%" : "—"}</td>
+        <td>$${s.revenue.toFixed(2)}</td></tr>`;
     }).join("")}`;
 }
 
